@@ -1,0 +1,151 @@
+---
+- name: Validate pinned artifact checksums
+  ansible.builtin.assert:
+    that:
+      - photon_static__jar_checksum is match('^sha256:[0-9a-fA-F]{64}$')
+      - photon_static__extract_checksum is match('^md5:[0-9a-fA-F]{32}$')
+    fail_msg: "Set checksums for both the Photon JAR and extract."
+
+- name: Install Java and extract utility
+  ansible.builtin.apt:
+    name:
+      - openjdk-21-jre-headless
+      - pbzip2
+    state: present
+    update_cache: yes
+
+- name: Create Photon service account
+  ansible.builtin.user:
+    name: photon-static
+    system: yes
+    home: /var/lib/photon-static
+    create_home: yes
+    shell: /usr/sbin/nologin
+
+- name: Create Photon directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "/opt/photon-static/{{ photon_static__version }}"
+      owner: root
+      group: root
+      mode: "0755"
+    - path: "/var/lib/photon-static/{{ photon_static__extract_id }}"
+      owner: photon-static
+      group: photon-static
+      mode: "0750"
+    - path: /var/cache/photon-static
+      owner: root
+      group: root
+      mode: "0755"
+
+- name: Install Photon JAR
+  ansible.builtin.get_url:
+    url: "{{ photon_static__jar_url }}"
+    dest: "/opt/photon-static/{{ photon_static__version }}/photon.jar"
+    checksum: "{{ photon_static__jar_checksum }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Check whether this extract is already installed
+  ansible.builtin.stat:
+    path: "/var/lib/photon-static/{{ photon_static__extract_id }}/.extract-complete"
+  register: photon_static_extract_marker
+
+# this uses md5sum
+- name: Stream and install the Photon extract
+  ansible.builtin.shell: |
+    set -euo pipefail
+
+    staging="$(mktemp -d /var/lib/photon-static/.extract-XXXXXX)"
+    exec 3> >(md5sum > "$staging/checksum")
+    checksum_pid=$!
+
+    curl --fail --location --silent --show-error "$EXTRACT_URL" |
+      tee /dev/fd/3 |
+      pbzip2 -dc -p16 |
+      tar -xf - -C "$staging"
+
+    exec 3>&-
+    wait "$checksum_pid"
+
+    read -r actual_checksum _ < "$staging/checksum"
+    if [[ "${actual_checksum,,}" != "${EXPECTED_CHECKSUM,,}" ]]; then
+      echo "Extract checksum mismatch" >&2
+      exit 1
+    fi
+
+    test -d "$staging/photon_data"
+    rm "$staging/checksum"
+    touch "$staging/.extract-complete"
+    mv -T "$staging" "$EXTRACT_DIR"
+  args:
+    executable: /bin/bash
+    creates: "/var/lib/photon-static/{{ photon_static__extract_id }}/.extract-complete"
+  environment:
+    EXTRACT_URL: "{{ photon_static__extract_url }}"
+    EXPECTED_CHECKSUM: "{{ photon_static__extract_checksum | regex_replace('^md5:', '') }}"
+    EXTRACT_DIR: "/var/lib/photon-static/{{ photon_static__extract_id }}"
+  become_user: photon-static
+
+- name: Remove downloaded archive after extraction
+  ansible.builtin.file:
+    path: /var/cache/photon-static/extract.tar.bz2
+    state: absent
+  when: not photon_static_extract_marker.stat.exists
+
+- name: Install Photon systemd unit
+  ansible.builtin.template:
+    src: photon-static.service.j2
+    dest: /etc/systemd/system/photon-static.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart photon-static
+
+- name: Enable and start Photon
+  ansible.builtin.systemd:
+    name: photon-static
+    enabled: yes
+    state: started
+    daemon_reload: yes
+
+- name: Enable Apache modules for Photon
+  apache_module:
+    name: "{{ item }}"
+  loop:
+    - proxy_http
+    - headers
+  notify: reload apache2
+
+- name: Configure Photon HTTPS listener
+  ansible.builtin.copy:
+    dest: /etc/apache2/conf-enabled/photon-static-listen.conf
+    content: "Listen {{ photon_static__port }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload apache2
+
+- name: Configure Apache site for Photon
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/roles/apache/templates/apache_site.jinja"
+    dest: /etc/apache2/sites-available/photon-static.conf
+    owner: www-data
+    group: www-data
+    mode: "0644"
+  vars:
+    apache_site_body: photon-static-apache.jinja
+  notify: reload apache2
+
+- name: Enable Apache site for Photon
+  ansible.builtin.file:
+    src: /etc/apache2/sites-available/photon-static.conf
+    dest: /etc/apache2/sites-enabled/photon-static.conf
+    state: link
+  notify: reload apache2

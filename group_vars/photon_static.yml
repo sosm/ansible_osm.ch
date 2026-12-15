@@ -1,0 +1,22 @@
+photon_static__domain: photon.internal.sosm.ch
+photon_static__port: 8322
+
+# Pin the Photon release and a compatible prebuilt extract.
+photon_static__version: "1.3.0"
+photon_static__jar_url: "https://github.com/komoot/photon/releases/download/1.3.0/photon-1.3.0.jar"
+photon_static__jar_checksum: "sha256:a89707c0045e4807b2a1180e132e68e108d998709f48b6c94b98a6e281f571a5"
+
+photon_static__extract_id: "planet-release-261206"
+photon_static__extract_url: "https://download1.graphhopper.com/public/photon-db-planet-release-261206.tar.bz2"
+#  MD5 checksum 
+photon_static__extract_checksum: "md5:82be065eebc385f5bbe2179f176c950e"
+
+# Tune for the host and chosen extract; leave RAM for the OS.
+photon_static__heap: "8G"
+
+photon_static__acme_certificates:
+  - name: photon_static.web
+    domains:
+      - "{{ photon_static__domain }}"
+    on_update:
+      - systemctl reload apache2

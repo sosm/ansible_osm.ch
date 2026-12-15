@@ -12,6 +12,14 @@
   apt:
     name: ufw
 
+- name: 'ufw: allow Photon HTTPS'
+  ufw:
+    comment: 'allow Photon HTTPS on port from configuration'
+    rule: allow
+    port: '{{ photon_static__port }}'
+    proto: tcp
+  when: "'photon_static' in group_names"
+
 - name: 'ufw: allow SSH, HTTP and HTTPS'
   ufw:
     comment: 'allow {{ item.comment }}'

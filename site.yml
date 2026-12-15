@@ -95,3 +95,13 @@
   tags: atlas
   roles:
     - role: atlas
+- hosts: photon_static
+  become: yes
+  tags: photon_static
+  pre_tasks:
+    - name: Set up ACME certificate receival
+      include_role:
+        name: common
+        tasks_from: acme_cert_client.yml
+  roles:
+    - role: photon_static

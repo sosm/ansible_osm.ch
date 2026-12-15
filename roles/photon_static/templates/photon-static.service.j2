@@ -1,0 +1,15 @@
+[Unit]
+Description=Static Photon geocoder
+After=network.target
+
+[Service]
+Type=simple
+User=photon-static
+Group=photon-static
+WorkingDirectory=/var/lib/photon-static/{{ photon_static__extract_id }}
+ExecStart=/usr/bin/java -Xmx{{ photon_static__heap }} -jar /opt/photon-static/{{ photon_static__version }}/photon.jar serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

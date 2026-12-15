@@ -1,0 +1,23 @@
+<VirtualHost *:80>
+    ServerName {{ photon_static__domain }}
+
+    RewriteEngine On
+    RewriteCond %{REQUEST_URI} ^/\.well-known/acme-challenge/
+    RewriteRule ^ http://{{ hostvars[groups.acme.0].acme__fqdn }}%{REQUEST_URI} [R=301,L]
+    RewriteRule ^ https://{{ photon_static__domain }}:{{ photon_static__port }}%{REQUEST_URI} [R=301,L]
+</VirtualHost>
+
+<VirtualHost *:{{ photon_static__port }}>
+    ServerName {{ photon_static__domain }}
+    {{ enable_ssl('photon_static.web') }}
+
+    Header always set Access-Control-Allow-Origin "https://closures.osm.ch"
+    Header always merge Vary "Origin"
+
+    ProxyPreserveHost On
+    RequestHeader set X-Forwarded-Proto "https"
+    ProxyPass / http://127.0.0.1:2322/
+    ProxyPassReverse / http://127.0.0.1:2322/
+
+    {{ custom_log('photon_static') }}
+</VirtualHost>
